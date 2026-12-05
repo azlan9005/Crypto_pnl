@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ms">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crypto PnL Tracker</title>
+<style>
+body{margin:0;background:#0b0f17;color:#e8edf5;font:14px system-ui,sans-serif;padding:16px}
+h1{font-size:20px;margin:0 0 4px}
+.mut{color:#8b98ad;font-size:12px}
+input,select,button{background:#141b27;color:#e8edf5;border:1px solid #243044;border-radius:8px;padding:9px;font:inherit}
+button{cursor:pointer}
+form{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+#found button{margin:0 6px 6px 0}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{padding:10px 8px;border-bottom:1px solid #243044;text-align:right}
+th{color:#8b98ad;font-size:12px}
+th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:#0b0f17}
+td input{width:110px;text-align:right}
+.up{color:#2fd08a}.dn{color:#ff6b6b}
+</style>
+</head>
+<body>
+<h1>Crypto PnL Tracker</h1>
+<div class="mut" id="status"></div>
+<form id="add">
+  <input id="q" placeholder="Nama coin atau paste link CoinGecko" style="flex:1;min-width:220px" autocomplete="off">
+  <button>+ Tambah coin</button>
+  <select id="cur"><option value="myr">RM</option><option value="usd">USD</option></select>
+</form>
+<div id="found"></div>
+<div class="wrap">
+<table>
+<thead><tr><th>Coin</th><th>Modal</th><th>Harga semasa</th><th>Jumlah coin</th><th>Harga tertinggi (ATH)</th><th>Nilai di ATH</th><th>PnL (jika ke ATH)</th><th></th></tr></thead>
+<tbody id="rows"></tbody>
+<tfoot><tr><th>Jumlah</th><th id="tm"></th><th></th><th></th><th></th><th id="tv"></th><th id="tp"></th><th></th></tr></tfoot>
+</table>
+</div>
+<p class="mut">Data: CoinGecko, refresh setiap 60 saat. Jumlah coin = modal ÷ harga semasa. Tidak termasuk fee. ATH bukan jaminan harga akan kembali.</p>
+<script>
+const API='https://api.coingecko.com/api/v3';
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const save=()=>{try{localStorage.setItem('pt',JSON.stringify(S))}catch(e){}};
+const S=load('pt',{cur:'myr',ids:['bitcoin','ethereum','solana'],modal:{myr:{},usd:{}}});
+let data={}, seq=0;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function money(n){
+  if(n==null||!isFinite(n))return '-';
+  const a=Math.abs(n);
+  return (n<0?'-':'')+(S.cur==='myr'?'RM':'$')+a.toLocaleString('en-US',a>=1||a===0?{minimumFractionDigits:2,maximumFractionDigits:2}:{maximumSignificantDigits:4});
+}
+async function get(path){
+  const r=await fetch(API+path);
+  if(!r.ok)throw new Error(r.status===429?'terlalu banyak request, tunggu seminit':'ralat '+r.status);
+  return r.json();
+}
+async function refresh(){
+  const my=++seq;
+  if(!S.ids.length){render();return}
+  $('status').textContent='Mengambil harga...';
+  try{
+    const list=await get(`/coins/markets?vs_currency=${S.cur}&per_page=250&ids=${S.ids.map(encodeURIComponent).join(',')}`);
+    if(my!==seq)return;
+    data=Object.fromEntries(list.map(c=>[c.id,c]));
+    $('status').textContent='Dikemas kini '+new Date().toLocaleTimeString('ms-MY');
+  }catch(e){
+    if(my!==seq)return;
+    $('status').textContent='Gagal ambil harga: '+e.message;
+  }
+  if(document.activeElement?.dataset?.id)update();else render();
+}
+function render(){
+  $('rows').innerHTML=S.ids.map(id=>{
+    const c=data[id];
+    return `<tr data-row="${esc(id)}"><td>${c?esc(c.symbol.toUpperCase())+' <span class="mut">'+esc(c.name)+'</span>':esc(id)}</td>
+<td><input type="number" min="0" step="any" inputmode="decimal" placeholder="0" data-id="${esc(id)}" value="${esc(S.modal[S.cur][id]??'')}"></td>
+<td class="p"></td><td class="u"></td><td class="a"></td><td class="v"></td><td class="l"></td>
+<td><button data-del="${esc(id)}" aria-label="Buang">✕</button></td></tr>`}).join('');
+  update();
+}
+function update(){
+  let tm=0,tv=0;
+  for(const tr of $('rows').children){
+    const id=tr.dataset.row, c=data[id], m=+S.modal[S.cur][id]||0;
+    const set=(k,v)=>tr.querySelector('.'+k).textContent=v;
+    const ok=m>0&&c&&c.current_price&&c.ath;
+    const units=ok?m/c.current_price:null, v=ok?units*c.ath:null;
+    set('p',money(c?.current_price));set('a',money(c?.ath));
+    set('u',ok?units.toLocaleString('en-US',{maximumFractionDigits:8}):'-');
+    set('v',money(v));
+    set('l',ok?`${money(v-m)} (${((v/m-1)*100).toFixed(1)}%)`:'-');
+    tr.querySelector('.l').className='l '+(ok?(v>=m?'up':'dn'):'');
+    if(ok){tm+=m;tv+=v}
+  }
+  $('tm').textContent=money(tm);$('tv').textContent=money(tv);$('tp').textContent=money(tv-tm);
+}
+$('rows').addEventListener('input',e=>{
+  const id=e.target.dataset.id;if(!id)return;
+  S.modal[S.cur][id]=e.target.value;save();update();
+});
+$('rows').addEventListener('click',e=>{
+  const id=e.target.dataset.del;if(!id)return;
+  S.ids=S.ids.filter(x=>x!==id);delete S.modal.myr[id];delete S.modal.usd[id];save();render();
+});
+$('add').onsubmit=async e=>{
+  e.preventDefault();
+  const q=$('q').value.trim();if(!q)return;
+  const links=[...q.matchAll(/coingecko\.com\/(?:[^\s\/]+\/)?coins\/([a-z0-9._-]+)/gi)].map(m=>m[1].toLowerCase());
+  if(links.length){
+    try{
+      const ids=[...new Set(links)];
+      const list=await get(`/coins/markets?vs_currency=${S.cur}&per_page=250&ids=${ids.map(encodeURIComponent).join(',')}`);
+      const ok=list.map(c=>c.id), bad=ids.filter(i=>!ok.includes(i));
+      for(const c of list){data[c.id]=c;if(!S.ids.includes(c.id))S.ids.push(c.id)}
+      save();render();$('q').value='';
+      $('found').textContent=`${ok.length} coin dari link ada dalam senarai.`+(bad.length?' Tak jumpa: '+bad.join(', '):'');
+    }catch(err){$('found').textContent='Gagal tambah: '+err.message}
+    return;
+  }
+  const cmc=q.match(/coinmarketcap\.com\/(?:[^\s\/]+\/)?currencies\/([a-z0-9-]+)/i);
+  const term=cmc?cmc[1].replace(/-/g,' '):q;
+  if(!cmc&&/^https?:/i.test(q)){$('found').textContent='Link ni tak disokong. Guna link CoinGecko atau taip nama coin.';return}
+  try{
+    const d=await get('/search?query='+encodeURIComponent(term));
+    $('found').innerHTML=d.coins.slice(0,6).map(c=>`<button type="button" data-add="${esc(c.id)}">${esc(c.symbol)} - ${esc(c.name)}</button>`).join('')||'Tak jumpa coin tu.';
+  }catch(err){$('found').textContent='Carian gagal: '+err.message}
+};
+$('found').onclick=e=>{
+  const id=e.target.dataset.add;if(!id)return;
+  if(!S.ids.includes(id))S.ids.push(id);
+  save();$('found').innerHTML='';$('q').value='';render();refresh();
+};
+$('cur').value=S.cur;
+$('cur').onchange=e=>{S.cur=e.target.value;data={};save();render();refresh()};
+setInterval(()=>{if(!document.hidden)refresh()},60000);
+render();refresh();
+</script>
+</body>
+</html>
