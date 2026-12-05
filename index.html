@@ -32,19 +32,19 @@ td input{width:110px;text-align:right}
 <div id="found"></div>
 <div class="wrap">
 <table>
-<thead><tr><th>Coin</th><th>Jumlah coin (biji)</th><th>Harga semasa</th><th>Modal perlu sedia</th><th>Harga tertinggi (ATH)</th><th>Nilai di ATH</th><th>PnL (jika ke ATH)</th><th></th></tr></thead>
+<thead><tr><th>Coin</th><th>Jumlah coin (biji)</th><th>Harga semasa</th><th>Modal</th><th>Harga tertinggi (ATH)</th><th>Nilai di ATH</th><th>PnL (jika ke ATH)</th><th></th></tr></thead>
 <tbody id="rows"></tbody>
 <tfoot><tr><th>Jumlah</th><th></th><th></th><th id="tm"></th><th></th><th id="tv"></th><th id="tp"></th><th></th></tr></tfoot>
 </table>
 </div>
-<p class="mut">Data: CoinGecko, refresh setiap 60 saat. Modal perlu sedia = jumlah coin × harga semasa. Tidak termasuk fee. ATH bukan jaminan harga akan kembali.</p>
+<p class="mut">Data: CoinGecko, refresh setiap 60 saat. Isi sama ada jumlah coin atau modal; satu lagi dikira ikut harga semasa. Nombor yang kau taip kekal. Tidak termasuk fee. ATH bukan jaminan harga akan kembali.</p>
 <script>
 const API='https://api.coingecko.com/api/v3';
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const save=()=>{try{localStorage.setItem('pt',JSON.stringify(S))}catch(e){}};
-const S=load('pt',{cur:'myr',ids:['bitcoin','ethereum','solana'],qty:{}});
-S.qty=S.qty||{};
+const S=load('pt',{cur:'myr',ids:['bitcoin','ethereum','solana'],pos:{}});
+if(!S.pos){S.pos={};for(const [id,v] of Object.entries(S.qty||{}))S.pos[id]={t:'qty',v};delete S.qty}
 let data={}, seq=0;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function money(n){
@@ -76,20 +76,27 @@ function render(){
   $('rows').innerHTML=S.ids.map(id=>{
     const c=data[id];
     return `<tr data-row="${esc(id)}"><td>${c?esc(c.symbol.toUpperCase())+' <span class="mut">'+esc(c.name)+'</span>':esc(id)}</td>
-<td><input type="number" min="0" step="any" inputmode="decimal" placeholder="0" data-id="${esc(id)}" value="${esc(S.qty[id]??'')}"></td>
-<td class="p"></td><td class="u"></td><td class="a"></td><td class="v"></td><td class="l"></td>
+<td><input type="number" min="0" step="any" inputmode="decimal" placeholder="isi biji" data-id="${esc(id)}" data-f="qty"></td>
+<td class="p"></td><td><input type="number" min="0" step="any" inputmode="decimal" placeholder="isi modal" data-id="${esc(id)}" data-f="modal"></td><td class="a"></td><td class="v"></td><td class="l"></td>
 <td><button data-del="${esc(id)}" aria-label="Buang">✕</button></td></tr>`}).join('');
   update();
 }
 function update(){
   let tm=0,tv=0;
   for(const tr of $('rows').children){
-    const id=tr.dataset.row, c=data[id], n=+S.qty[id]||0;
+    const id=tr.dataset.row, c=data[id], x=S.pos[id];
     const set=(k,v)=>tr.querySelector('.'+k).textContent=v;
-    const ok=n>0&&c&&c.current_price&&c.ath;
-    const m=ok?n*c.current_price:null, v=ok?n*c.ath:null;
-    set('p',money(c?.current_price));set('a',money(c?.ath));
-    set('u',money(m));
+    const use=x&&(x.t==='qty'||x.c===S.cur)&&+x.v>0, price=c?.current_price;
+    const n=use?(x.t==='qty'?+x.v:price?x.v/price:null):null;
+    const m=use?(x.t==='modal'?+x.v:price?x.v*price:null):null;
+    for(const el of tr.querySelectorAll('input')){
+      if(el===document.activeElement)continue;
+      const f=el.dataset.f, val=f==='qty'?n:m;
+      el.value=val==null?'':use&&x.t===f?x.v:+val.toFixed(f==='modal'&&val>=1?2:8);
+    }
+    const ok=n!=null&&m!=null&&c&&c.ath;
+    const v=ok?n*c.ath:null;
+    set('p',money(price));set('a',money(c?.ath));
     set('v',money(v));
     set('l',ok?`${money(v-m)} (${((v/m-1)*100).toFixed(1)}%)`:'-');
     tr.querySelector('.l').className='l '+(ok?(v>=m?'up':'dn'):'');
@@ -99,11 +106,11 @@ function update(){
 }
 $('rows').addEventListener('input',e=>{
   const id=e.target.dataset.id;if(!id)return;
-  S.qty[id]=e.target.value;save();update();
+  S.pos[id]={t:e.target.dataset.f,v:e.target.value,c:S.cur};save();update();
 });
 $('rows').addEventListener('click',e=>{
   const id=e.target.dataset.del;if(!id)return;
-  S.ids=S.ids.filter(x=>x!==id);delete S.qty[id];save();render();
+  S.ids=S.ids.filter(x=>x!==id);delete S.pos[id];save();render();
 });
 $('add').onsubmit=async e=>{
   e.preventDefault();
